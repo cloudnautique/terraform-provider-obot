@@ -457,9 +457,12 @@ func testAccRestartObot(t *testing.T, conn *client.Client) error {
 	if err := exec.CommandContext(ctx, "docker", "restart", container).Run(); err != nil {
 		return fmt.Errorf("restarting owned acceptance container: %w", err)
 	}
+	// The API serves requests before startup's post-start callbacks, which set
+	// up the default catalog, have run; healthz reports ok only after them.
+	healthz := strings.TrimSuffix(strings.TrimRight(os.Getenv("OBOT_BASE_URL"), "/"), "/api") + "/api/healthz"
 	for {
 		current, err := conn.GetCatalog(ctx, "default")
-		if err == nil && !current.IsSyncing {
+		if err == nil && !current.IsSyncing && testAccObotHealthy(ctx, healthz) {
 			if err := conn.Validate(ctx); err == nil {
 				_, err = conn.RefreshCatalog(ctx, "default", current.LastSynced)
 				return err
@@ -473,6 +476,31 @@ func testAccRestartObot(t *testing.T, conn *client.Client) error {
 		case <-timer.C:
 		}
 	}
+}
+
+// testAccObotHealthy reports whether healthz says the restarted server has
+// finished starting up.
+func testAccObotHealthy(ctx context.Context, url string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	return response.StatusCode == http.StatusOK
+}
+
+// testAccDisplaySources formats server-reported source URLs without their
+// credentials, for test failure messages.
+func testAccDisplaySources(sources []string) []string {
+	shown := make([]string, len(sources))
+	for i, source := range sources {
+		shown[i] = client.DisplaySourceURL(source)
+	}
+	return shown
 }
 
 // Removing the last source must not bring the shipped defaults back when Obot
@@ -495,7 +523,7 @@ func TestAccMCPCatalogSource_removeAllSurvivesRestart(t *testing.T) {
 			return err
 		}
 		if len(catalog.Sources) != 0 {
-			return fmt.Errorf("sources after destroy = %v, want none", catalog.Sources)
+			return fmt.Errorf("sources after destroy = %v, want none", testAccDisplaySources(catalog.Sources))
 		}
 		if err := testAccRestartObot(t, conn); err != nil {
 			return err
@@ -505,7 +533,7 @@ func TestAccMCPCatalogSource_removeAllSurvivesRestart(t *testing.T) {
 			return err
 		}
 		if len(catalog.Sources) != 0 {
-			return fmt.Errorf("startup restored catalog sources: %v", catalog.Sources)
+			return fmt.Errorf("startup restored catalog sources: %v", testAccDisplaySources(catalog.Sources))
 		}
 		return nil
 	}, Steps: []resource.TestStep{
