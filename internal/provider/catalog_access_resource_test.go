@@ -474,3 +474,41 @@ func testAccRestartObot(t *testing.T, conn *client.Client) error {
 		}
 	}
 }
+
+// Removing the last source must not bring the shipped defaults back when Obot
+// restarts: startup only seeds the default catalog when it does not exist.
+func TestAccMCPCatalogSource_removeAllSurvivesRestart(t *testing.T) {
+	initial, _ := testAccCatalogFixture(t)
+	if os.Getenv("OBOT_TEST_CONTAINER") == "" {
+		t.Skip("restarting Obot requires an owned container; use make test-acceptance-fresh")
+	}
+	conn := testAccTunnelClient(t)
+	testAccCatalogSources(t, conn, initial, initial)
+	adopted := testAccCatalogConfig(initial, "") + fmt.Sprintf(`import {
+ to = %s
+ id = %q
+}
+`, catalogSourceAddress, initial)
+	resource.Test(t, resource.TestCase{PreCheck: func() { testAccPreCheck(t) }, ProtoV6ProviderFactories: testAccProtoV6ProviderFactories, CheckDestroy: func(_ *terraform.State) error {
+		catalog, err := conn.GetCatalog(t.Context(), "default")
+		if err != nil {
+			return err
+		}
+		if len(catalog.Sources) != 0 {
+			return fmt.Errorf("sources after destroy = %v, want none", catalog.Sources)
+		}
+		if err := testAccRestartObot(t, conn); err != nil {
+			return err
+		}
+		catalog, err = conn.GetCatalog(t.Context(), "default")
+		if err != nil {
+			return err
+		}
+		if len(catalog.Sources) != 0 {
+			return fmt.Errorf("startup restored catalog sources: %v", catalog.Sources)
+		}
+		return nil
+	}, Steps: []resource.TestStep{
+		{Config: adopted, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(catalogSourceAddress, plancheck.ResourceActionNoop)}}},
+	}})
+}
