@@ -241,6 +241,13 @@ func (c *Client) PutTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 func (c *Client) DeleteTunnelAssignment(ctx context.Context, key TunnelAssignmentKey) error {
 	err := c.requestTunnelAssignment(ctx, key, http.MethodDelete, "", nil)
 	if IsNotFound(err) {
+		// Go's router answers a path it does not serve with a bare "404 page not
+		// found". That is a server without the assignment API, so nothing was
+		// cleared; only the handler's own not-found means no assignment exists.
+		var failure *HTTPError
+		if errors.As(err, &failure) && strings.Contains(failure.Message, "404 page not found") {
+			return fmt.Errorf("the Obot server does not serve the tunnel assignment API, so the assignment was not cleared: %w", err)
+		}
 		return nil
 	}
 	return err

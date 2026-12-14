@@ -19,16 +19,17 @@ const tunnelAssignmentMinVersion = "v0.30.0"
 // tunnelAssignmentSupported reports whether an Obot server version has the
 // tunnel assignment API. Only a release that parses and is older than
 // v0.30.0 is refused, git-describe strings built on an older release
-// included (v0.29.1-5-gabcdef is a v0.29 build). A version the provider cannot
+// and "-dirty" ones included (v0.29.1-2b72c138-dirty is a published v0.29.1
+// image). A version the provider cannot
 // judge is allowed: development builds of Obot main report no version, a
-// 0.0.0-dev version, a "-dirty" one, or text that is not a version, and
+// 0.0.0-dev version, or text that is not a version, and
 // refusing them would stop CI against main from exercising the resource. A
 // server that really lacks the API still fails on its own not-found answer,
 // so allowing costs only a less clear message.
 func tunnelAssignmentSupported(version string) bool {
 	version = strings.TrimSpace(version)
 	match := semverPattern.FindStringSubmatch(version)
-	if match == nil || developmentVersionPattern.MatchString(version) || strings.HasSuffix(version, "-dirty") {
+	if match == nil || developmentVersionPattern.MatchString(version) {
 		return true
 	}
 	// A prerelease of v0.30.0 sorts below it in semver but already has the API,

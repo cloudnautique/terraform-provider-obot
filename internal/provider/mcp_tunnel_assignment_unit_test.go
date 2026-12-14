@@ -391,7 +391,9 @@ func TestTunnelAssignmentSupported(t *testing.T) {
 		"v1.0.0":                    true,
 		"v0.0.0-dev":                true,
 		"v0.0.0-dev-abc123":         true,
-		"v0.29.0-dirty":             true,
+		"v0.29.1-2b72c138-dirty":    false,
+		"v0.30.0-2b72c138-dirty":    true,
+		"v0.0.0-dev+263e4036":       true,
 		"":                          true,
 		"main":                      true,
 		"unknown":                   true,
@@ -407,8 +409,8 @@ func TestTunnelAssignmentSupported(t *testing.T) {
 
 func TestTunnelAssignmentRequiresObotV030(t *testing.T) {
 	ctx := t.Context()
-	const message = "obot_mcp_tunnel_assignment requires Obot v0.30.0 or later; this server is v0.29.2."
-	conn := testManagementClient(t, withObotVersion("v0.29.2", func(w http.ResponseWriter, r *http.Request) {
+	const message = "obot_mcp_tunnel_assignment requires Obot v0.30.0 or later; this server is v0.29.1-2b72c138-dirty."
+	conn := testManagementClient(t, withObotVersion("v0.29.1-2b72c138-dirty", func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected assignment request on an unsupported server: %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusBadRequest)
 	}))
@@ -469,5 +471,29 @@ func TestTunnelAssignmentDeleteSurvivesUnreadableVersion(t *testing.T) {
 	r.Delete(t.Context(), resource.DeleteRequest{State: state}, &resp)
 	if resp.Diagnostics.HasError() || !deleted {
 		t.Fatalf("delete deleted=%v diagnostics=%v", deleted, resp.Diagnostics)
+	}
+}
+
+func TestTunnelAssignmentDeleteMissingRouteIsNotSuccess(t *testing.T) {
+	conn := testManagementClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/version" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		http.NotFound(w, r)
+	})
+	r := &mcpTunnelAssignmentResource{client: conn}
+	model := tunnelAssignmentModel{
+		CatalogID:   types.StringValue("default"),
+		SourceURL:   types.StringValue("https://github.example/catalog"),
+		EntryKey:    types.StringValue("inventory"),
+		ExpectedURL: types.StringValue("https://inventory.example/mcp"),
+		TunnelID:    types.StringValue("mt1office"),
+	}
+	state := testManagementState(t, r, &model)
+	resp := resource.DeleteResponse{State: state}
+	r.Delete(t.Context(), resource.DeleteRequest{State: state}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("delete reported success though the server never served the assignment route")
 	}
 }
