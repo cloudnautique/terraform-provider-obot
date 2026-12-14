@@ -176,10 +176,11 @@ func (c *Client) request(ctx context.Context, method, path, body string, result 
 		}
 		next := c.requestOnce(retryCtx, method, path, body, result)
 		var answer *HTTPError
-		if retryCtx.Err() != nil && next != nil && !errors.As(next, &answer) {
-			// The deadline cut the attempt short before Obot answered: keep
-			// the last answer it gave. An answer that did arrive, such as a
-			// 404 for a delete that landed, is always kept.
+		if retryCtx.Err() != nil && next != nil && (!errors.As(next, &answer) || (answer.StatusCode == http.StatusConflict && answer.messageIncomplete)) {
+			// The deadline cut the attempt short before Obot gave a whole
+			// answer, or in the middle of a conflict's message: keep the last
+			// whole conflict. Any other status, such as a 404 for a delete
+			// that landed, is kept however its message ended.
 			return fmt.Errorf("giving up on a conflicting delete: %w (last response: %w)", retryCtx.Err(), err)
 		}
 		err = next

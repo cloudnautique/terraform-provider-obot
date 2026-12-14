@@ -274,3 +274,50 @@ func TestDeleteConflictThenNotFoundIsSuccess(t *testing.T) {
 		t.Fatalf("a 404 for a delete that landed must count as success, got %v", err)
 	}
 }
+
+func TestDeleteConflictRetryCutMidMessageKeepsLastWholeConflict(t *testing.T) {
+	var deletes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deletes.Add(1) == 1 {
+			http.Error(w, modifiedMessage, http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusConflict) // headers, then the message never comes
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	c, err := New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.conflictBackoff = []time.Duration{time.Millisecond}
+	c.conflictBudget = 100 * time.Millisecond
+	err = c.DeleteGitCredential(t.Context(), "gc15v77g")
+	if !errors.Is(err, context.DeadlineExceeded) || err == nil || !strings.Contains(err.Error(), "been modified") {
+		t.Fatalf("error = %v, want the deadline and the first conflict's message", err)
+	}
+}
+
+func TestDeleteConflictThenNotFoundCutMidMessageIsSuccess(t *testing.T) {
+	var deletes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deletes.Add(1) == 1 {
+			http.Error(w, modifiedMessage, http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound) // the delete had landed; the message never finishes
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	c, err := New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.conflictBackoff = []time.Duration{time.Millisecond}
+	c.conflictBudget = 100 * time.Millisecond
+	if err := c.DeleteGitCredential(t.Context(), "gc15v77g"); err != nil {
+		t.Fatalf("a 404 cut mid-message must still count as success, got %v", err)
+	}
+}
