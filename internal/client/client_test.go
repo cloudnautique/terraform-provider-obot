@@ -138,6 +138,7 @@ func conflictClient(t *testing.T, conflicts int32, deletes *atomic.Int32) *Clien
 		t.Fatal(err)
 	}
 	c.conflictBackoff = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	c.conflictBudget = time.Minute
 	return c
 }
 
@@ -218,5 +219,58 @@ func TestDeleteConflictBackoffIsBounded(t *testing.T) {
 	}
 	if total < 2*time.Second || total > 10*time.Second {
 		t.Fatalf("total backoff %v, want a few seconds", total)
+	}
+}
+
+func TestDeleteConflictRetryAttemptsShareOneDeadline(t *testing.T) {
+	var deletes atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deletes.Add(1) == 1 {
+			http.Error(w, modifiedMessage, http.StatusConflict)
+			return
+		}
+		select { // stall the retry until the client gives up
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	c, err := New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.conflictBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	c.conflictBudget = 100 * time.Millisecond
+	start := time.Now()
+	err = c.DeleteGitCredential(t.Context(), "gc15v77g")
+	var failure *HTTPError
+	if !errors.As(err, &failure) || failure.StatusCode != http.StatusConflict || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want the 409 and the deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("took %v, the stalled retry was not cut off by the budget", elapsed)
+	}
+}
+
+func TestDeleteConflictThenNotFoundIsSuccess(t *testing.T) {
+	var deletes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deletes.Add(1) == 1 {
+			http.Error(w, modifiedMessage, http.StatusConflict)
+			return
+		}
+		http.NotFound(w, r) // an earlier attempt's delete had landed
+	}))
+	defer server.Close()
+	c, err := New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.conflictBackoff = []time.Duration{time.Millisecond}
+	c.conflictBudget = 50 * time.Millisecond
+	if err := c.DeleteGitCredential(t.Context(), "gc15v77g"); err != nil {
+		t.Fatalf("a 404 for a delete that landed must count as success, got %v", err)
 	}
 }

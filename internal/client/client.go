@@ -43,7 +43,15 @@ type Client struct {
 	// conflictBackoff is the wait before each retry of a DELETE that lost an
 	// optimistic-concurrency race; its length bounds the retries.
 	conflictBackoff []time.Duration
+	// conflictBudget bounds all retries of one conflicting DELETE, waits and
+	// attempts included.
+	conflictBudget time.Duration
 }
+
+// deleteConflictBudget bounds every retry of a conflicting DELETE, waits and
+// attempts together. It exceeds the waits' sum (about 3.75s) so the last retry
+// has time to answer.
+const deleteConflictBudget = 5 * time.Second
 
 // deleteConflictBackoff gives a conflicting DELETE about four seconds to win
 // against whatever controller is updating the object.
@@ -118,6 +126,7 @@ func New(baseURL, token, userAgent string) (*Client, error) {
 		catalogLock:        make(chan struct{}, 1),
 		catalogEditTimeout: CatalogEditTimeout,
 		conflictBackoff:    deleteConflictBackoff,
+		conflictBudget:     deleteConflictBudget,
 		http: &http.Client{
 			Timeout: 30 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -147,21 +156,36 @@ func isModifiedConflict(err error) bool {
 
 // request sends one API call. A DELETE that conflicts because a controller was
 // updating the object is repeated after a short backoff, since repeating a
-// delete is safe; every other failure is returned at once.
+// delete is safe; every other failure is returned at once. The retries, waits
+// and attempts together share one deadline, so a stalled retry cannot stretch
+// the call beyond it; the last conflict is then returned.
 func (c *Client) request(ctx context.Context, method, path, body string, result any) error {
 	err := c.requestOnce(ctx, method, path, body, result)
+	if method != http.MethodDelete || !isModifiedConflict(err) {
+		return err
+	}
+	retryCtx, cancel := context.WithTimeout(ctx, c.conflictBudget)
+	defer cancel()
 	for _, wait := range c.conflictBackoff {
-		if method != http.MethodDelete || !isModifiedConflict(err) {
-			break
-		}
 		timer := time.NewTimer(wait)
 		select {
-		case <-ctx.Done():
+		case <-retryCtx.Done():
 			timer.Stop()
-			return fmt.Errorf("giving up on a conflicting delete: %w (last response: %w)", ctx.Err(), err)
+			return fmt.Errorf("giving up on a conflicting delete: %w (last response: %w)", retryCtx.Err(), err)
 		case <-timer.C:
 		}
-		err = c.requestOnce(ctx, method, path, body, result)
+		next := c.requestOnce(retryCtx, method, path, body, result)
+		var answer *HTTPError
+		if retryCtx.Err() != nil && next != nil && !errors.As(next, &answer) {
+			// The deadline cut the attempt short before Obot answered: keep
+			// the last answer it gave. An answer that did arrive, such as a
+			// 404 for a delete that landed, is always kept.
+			return fmt.Errorf("giving up on a conflicting delete: %w (last response: %w)", retryCtx.Err(), err)
+		}
+		err = next
+		if !isModifiedConflict(err) {
+			break
+		}
 	}
 	return err
 }
