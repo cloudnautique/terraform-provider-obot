@@ -69,7 +69,7 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 	var putAttempts int
 	failBeforeSave := false
 	failAfterSave := true
-	conn := testManagementClient(t, func(w http.ResponseWriter, r *http.Request) {
+	conn := testManagementClient(t, withObotVersion("v0.30.0", func(w http.ResponseWriter, r *http.Request) {
 		lock.Lock()
 		defer lock.Unlock()
 		if r.URL.Path != "/api/mcp-catalogs/default/entries/by-key/inventory.v1/tunnel" || r.URL.Query().Get("sourceURL") != source {
@@ -117,7 +117,7 @@ func TestTunnelAssignmentResourceLifecycle(t *testing.T) {
 		if err := json.NewEncoder(w).Encode(result); err != nil {
 			t.Error(err)
 		}
-	})
+	}))
 	r := &mcpTunnelAssignmentResource{client: conn}
 	ctx := t.Context()
 	model := tunnelAssignmentModel{
@@ -236,7 +236,7 @@ func TestTunnelAssignmentFailedCreateKeepsConfirmedAssignment(t *testing.T) {
 	const target = "https://inventory.internal/mcp"
 	var lock sync.Mutex
 	var saved bool
-	conn := testManagementClient(t, func(w http.ResponseWriter, req *http.Request) {
+	conn := testManagementClient(t, withObotVersion("v0.30.0", func(w http.ResponseWriter, req *http.Request) {
 		lock.Lock()
 		defer lock.Unlock()
 		switch req.Method {
@@ -260,7 +260,7 @@ func TestTunnelAssignmentFailedCreateKeepsConfirmedAssignment(t *testing.T) {
 			saved = false
 			w.WriteHeader(http.StatusNoContent)
 		}
-	})
+	}))
 	r := &mcpTunnelAssignmentResource{client: conn}
 	model := tunnelAssignmentModel{
 		CatalogID:   types.StringValue("default"),
@@ -363,5 +363,111 @@ func TestTunnelAssignmentRejectsSourceQuery(t *testing.T) {
 	}
 	if !created.State.Raw.IsNull() || !updated.State.Raw.IsNull() || !imported.State.Raw.IsNull() || !identityImport.State.Raw.IsNull() {
 		t.Fatal("an assignment with a query-bearing source was recorded in state")
+	}
+}
+
+// withObotVersion answers GET /api/version with the given version and sends
+// every other request to next.
+func withObotVersion(version string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/version" {
+			_ = json.NewEncoder(w).Encode(map[string]string{"obot": version})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func TestTunnelAssignmentSupported(t *testing.T) {
+	for version, want := range map[string]bool{
+		"v0.27.0":                   false,
+		"v0.29.3":                   false,
+		"0.29.9":                    false,
+		"v0.29.1-5-gabcdef":         false,
+		"v0.30.0":                   true,
+		"v0.30.0-rc1":               true,
+		"v0.30.2+build.7":           true,
+		"v0.31.0":                   true,
+		"v1.0.0":                    true,
+		"v0.0.0-dev":                true,
+		"v0.0.0-dev-abc123":         true,
+		"v0.29.0-dirty":             true,
+		"":                          true,
+		"main":                      true,
+		"unknown":                   true,
+		"  v0.30.1  ":               true,
+		"v0.29.0+dev.20261201":      false,
+		"v99999999999999999999.0.0": true,
+	} {
+		if got := tunnelAssignmentSupported(version); got != want {
+			t.Errorf("tunnelAssignmentSupported(%q) = %v, want %v", version, got, want)
+		}
+	}
+}
+
+func TestTunnelAssignmentRequiresObotV030(t *testing.T) {
+	ctx := t.Context()
+	const message = "obot_mcp_tunnel_assignment requires Obot v0.30.0 or later; this server is v0.29.2."
+	conn := testManagementClient(t, withObotVersion("v0.29.2", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected assignment request on an unsupported server: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	r := &mcpTunnelAssignmentResource{client: conn}
+	model := tunnelAssignmentModel{
+		CatalogID:   types.StringValue("default"),
+		SourceURL:   types.StringValue("https://github.example/catalog"),
+		EntryKey:    types.StringValue("inventory"),
+		ExpectedURL: types.StringValue("https://inventory.example/mcp"),
+		TunnelID:    types.StringValue("mt1office"),
+	}
+	state := func() tfsdk.State { return testManagementState(t, r, &model) }
+	check := func(name string, diagnostics diag.Diagnostics) {
+		t.Helper()
+		errs := diagnostics.Errors()
+		if len(errs) != 1 || errs[0].Detail() != message {
+			t.Errorf("%s: diagnostics = %v, want %q", name, diagnostics, message)
+		}
+	}
+
+	create := resource.CreateResponse{State: state()}
+	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan(state())}, &create)
+	check("create", create.Diagnostics)
+	read := resource.ReadResponse{State: state()}
+	r.Read(ctx, resource.ReadRequest{State: state()}, &read)
+	check("read", read.Diagnostics)
+	update := resource.UpdateResponse{State: state()}
+	r.Update(ctx, resource.UpdateRequest{Plan: tfsdk.Plan(state()), State: state()}, &update)
+	check("update", update.Diagnostics)
+	del := resource.DeleteResponse{State: state()}
+	r.Delete(ctx, resource.DeleteRequest{State: state()}, &del)
+	check("delete", del.Diagnostics)
+	imported := resource.ImportStateResponse{State: state()}
+	r.ImportState(ctx, resource.ImportStateRequest{ID: "default|inventory|https://github.example/catalog"}, &imported)
+	check("import", imported.Diagnostics)
+}
+
+func TestTunnelAssignmentDeleteSurvivesUnreadableVersion(t *testing.T) {
+	var deleted bool
+	conn := testManagementClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/version" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		deleted = r.Method == http.MethodDelete
+		w.WriteHeader(http.StatusNoContent)
+	})
+	r := &mcpTunnelAssignmentResource{client: conn}
+	model := tunnelAssignmentModel{
+		CatalogID:   types.StringValue("default"),
+		SourceURL:   types.StringValue("https://github.example/catalog"),
+		EntryKey:    types.StringValue("inventory"),
+		ExpectedURL: types.StringValue("https://inventory.example/mcp"),
+		TunnelID:    types.StringValue("mt1office"),
+	}
+	state := testManagementState(t, r, &model)
+	resp := resource.DeleteResponse{State: state}
+	r.Delete(t.Context(), resource.DeleteRequest{State: state}, &resp)
+	if resp.Diagnostics.HasError() || !deleted {
+		t.Fatalf("delete deleted=%v diagnostics=%v", deleted, resp.Diagnostics)
 	}
 }

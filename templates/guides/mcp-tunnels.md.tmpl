@@ -112,7 +112,8 @@ allowing the entry's URL. Change or delete the entry first.
 ## Assign a tunnel to a Git-synced entry
 
 Use [`obot_mcp_tunnel_assignment`](../resources/mcp_tunnel_assignment.md) with
-an Obot build that exposes the dedicated assignment API. Git defines the remote
+Obot v0.30.0 or later (the resource fails on an older server, and the rest of
+the provider is unaffected). Git defines the remote
 entry, including its explicit `entryKey` and literal `remoteConfig.fixedURL`.
 Terraform records the tunnel ID and the exact URL you approve.
 

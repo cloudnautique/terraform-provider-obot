@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"regexp"
 	"strings"
@@ -25,7 +24,7 @@ const tunnelAssignmentAddress = "obot_mcp_tunnel_assignment.test"
 
 // testAccTunnelAssignmentFixture returns the fixture source serving a remote
 // entry with entryKey tunnel-tool, its fixedURL, and the file that holds it.
-// It skips when the server has no tunnel assignment API.
+// It skips on Obot older than v0.30.0.
 func testAccTunnelAssignmentFixture(t *testing.T) (source, url, file string) {
 	t.Helper()
 	testAccDefaultsPreCheck(t)
@@ -33,17 +32,25 @@ func testAccTunnelAssignmentFixture(t *testing.T) (source, url, file string) {
 	if source == "" || url == "" || file == "" {
 		t.Fatal("tunnel catalog fixtures are required; use make test-acceptance-fresh")
 	}
-	// An older server does not route the path, and its router answers with Go's
-	// standard not-found body. Skip only then: any other answer means the API
-	// exists, so the tests run and a rewording or failure cannot hide as a skip.
-	_, err := testAccTunnelClient(t).GetTunnelAssignment(t.Context(), client.TunnelAssignmentKey{
-		CatalogID: "default", SourceURL: source, EntryKey: "tunnel-tool",
-	})
-	var httpErr *client.HTTPError
-	if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound && strings.Contains(httpErr.Message, "404 page not found") {
-		t.Skip("Obot has no tunnel assignment API")
+	// Only the version decides whether the API should exist: below v0.30.0 skip,
+	// otherwise a missing API fails the run instead of hiding as a skip.
+	version, err := testAccTunnelClient(t).ServerVersion(t.Context())
+	if err != nil {
+		t.Fatalf("reading the Obot version: %v", err)
+	}
+	if !tunnelAssignmentSupported(version) {
+		t.Skipf("Obot %s has no tunnel assignment API; it needs %s", version, tunnelAssignmentMinVersion)
 	}
 	// The fixture source is not configured yet, so the API reports no entry.
+	_, err = testAccTunnelClient(t).GetTunnelAssignment(t.Context(), client.TunnelAssignmentKey{
+		CatalogID: "default", SourceURL: source, EntryKey: "tunnel-tool",
+	})
+	// A router's bare "404 page not found" means the path is not served, which
+	// on v0.30.0 or later is a failure, not an unconfigured source.
+	var httpErr *client.HTTPError
+	if errors.As(err, &httpErr) && strings.Contains(httpErr.Message, "404 page not found") {
+		t.Fatalf("Obot %s does not serve the tunnel assignment API: %v", version, err)
+	}
 	if !client.IsNotFound(err) {
 		t.Fatalf("probing the tunnel assignment API: expected not found, got %v", err)
 	}

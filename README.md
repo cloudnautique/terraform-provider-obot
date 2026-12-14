@@ -407,7 +407,8 @@ write-only (`value_wo`, Terraform 1.11+). See the
 
 For a Git-synced entry, keep the remote definition in Git and use
 `obot_mcp_tunnel_assignment` to approve its tunnel and exact destination.
-This requires an Obot build with the dedicated tunnel assignment API. See the
+This requires Obot v0.30.0 or later; every other resource still supports
+v0.27 and later. See the
 [tunnel assignment resource](docs/resources/mcp_tunnel_assignment.md).
 
 Acceptance tests cover creation, metadata changes, empty allowlists, stable

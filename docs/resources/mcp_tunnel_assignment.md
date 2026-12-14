@@ -3,12 +3,12 @@
 page_title: "obot_mcp_tunnel_assignment Resource - obot"
 subcategory: ""
 description: |-
-  Assigns an existing tunnel to an eligible Git-synced MCP catalog entry. Requires an Obot Admin or Owner and an Obot server with the tunnel assignment API. Destroy clears the assignment while preserving the catalog entry and tunnel. Refresh or upgrade affected vMCP snapshots before retiring a tunnel.
+  Assigns an existing tunnel to an eligible Git-synced MCP catalog entry. Requires an Obot Admin or Owner and Obot v0.30.0 or later. Destroy clears the assignment while preserving the catalog entry and tunnel. Refresh or upgrade affected vMCP snapshots before retiring a tunnel.
 ---
 
 # obot_mcp_tunnel_assignment (Resource)
 
-Assigns an existing tunnel to an eligible Git-synced MCP catalog entry. Requires an Obot Admin or Owner and an Obot server with the tunnel assignment API. Destroy clears the assignment while preserving the catalog entry and tunnel. Refresh or upgrade affected vMCP snapshots before retiring a tunnel.
+Assigns an existing tunnel to an eligible Git-synced MCP catalog entry. Requires an Obot Admin or Owner and Obot v0.30.0 or later. Destroy clears the assignment while preserving the catalog entry and tunnel. Refresh or upgrade affected vMCP snapshots before retiring a tunnel.
 
 ## Example Usage
 

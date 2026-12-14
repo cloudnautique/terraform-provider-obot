@@ -70,7 +70,7 @@ func (*mcpTunnelAssignmentResource) Schema(_ context.Context, _ resource.SchemaR
 		}
 	}
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Assigns an existing tunnel to an eligible Git-synced MCP catalog entry. Requires an Obot Admin or Owner and an Obot server with the tunnel assignment API. " +
+		MarkdownDescription: "Assigns an existing tunnel to an eligible Git-synced MCP catalog entry. Requires an Obot Admin or Owner and Obot v0.30.0 or later. " +
 			"Destroy clears the assignment while preserving the catalog entry and tunnel. Refresh or upgrade affected vMCP snapshots before retiring a tunnel.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -218,6 +218,13 @@ func (r *mcpTunnelAssignmentResource) Create(ctx context.Context, req resource.C
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	requireTunnelAssignmentAPI(ctx, r.client, &resp.Diagnostics, false)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if _, err := r.client.GetTunnelAssignment(ctx, plan.key()); err == nil {
 		resp.Diagnostics.AddError("MCP Tunnel Assignment Already Exists", "Import the saved assignment before managing it with Terraform.")
 		return
@@ -231,6 +238,10 @@ func (r *mcpTunnelAssignmentResource) Create(ctx context.Context, req resource.C
 func (r *mcpTunnelAssignmentResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state tunnelAssignmentModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	requireTunnelAssignmentAPI(ctx, r.client, &resp.Diagnostics, false)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -268,6 +279,9 @@ func (r *mcpTunnelAssignmentResource) Update(ctx context.Context, req resource.U
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	assignmentSourceQueryValidator.validate(plan.SourceURL, path.Root("source_url"), &resp.Diagnostics)
 	if !resp.Diagnostics.HasError() {
+		requireTunnelAssignmentAPI(ctx, r.client, &resp.Diagnostics, false)
+	}
+	if !resp.Diagnostics.HasError() {
 		r.write(ctx, plan, false, &resp.State, resp.Identity, &resp.Diagnostics)
 	}
 }
@@ -290,13 +304,16 @@ func (r *mcpTunnelAssignmentResource) Delete(ctx context.Context, req resource.D
 	var state tunnelAssignmentModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if !resp.Diagnostics.HasError() {
+		requireTunnelAssignmentAPI(ctx, r.client, &resp.Diagnostics, true)
+	}
+	if !resp.Diagnostics.HasError() {
 		if err := r.client.DeleteTunnelAssignment(ctx, state.key()); err != nil {
 			resp.Diagnostics.AddError("Error Clearing MCP Tunnel Assignment", err.Error())
 		}
 	}
 }
 
-func (*mcpTunnelAssignmentResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *mcpTunnelAssignmentResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	var identity tunnelAssignmentIdentity
 	if req.ID != "" {
 		parts := strings.SplitN(req.ID, "|", 3)
@@ -326,6 +343,10 @@ func (*mcpTunnelAssignmentResource) ImportState(ctx context.Context, req resourc
 		return
 	}
 
+	requireTunnelAssignmentAPI(ctx, r.client, &resp.Diagnostics, false)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	state := tunnelAssignmentModel{CatalogID: identity.CatalogID, SourceURL: identity.SourceURL, EntryKey: identity.EntryKey}
 	state.ID = state.id()
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
