@@ -283,7 +283,7 @@ func TestDeleteConflictRetryCutMidMessageKeepsLastWholeConflict(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusConflict) // headers, then the message never comes
-		w.(http.Flusher).Flush()
+		http.NewResponseController(w).Flush()
 		<-r.Context().Done()
 	}))
 	defer server.Close()
@@ -307,7 +307,7 @@ func TestDeleteConflictThenNotFoundCutMidMessageIsSuccess(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound) // the delete had landed; the message never finishes
-		w.(http.Flusher).Flush()
+		http.NewResponseController(w).Flush()
 		<-r.Context().Done()
 	}))
 	defer server.Close()
