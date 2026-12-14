@@ -50,18 +50,22 @@ func tunnelAssignmentSupported(version string) bool {
 // tolerateUnreadable, a version that cannot be fetched is not an error: Delete
 // uses it so a failing /version cannot stop a destroy, and the delete request
 // reports its own failure.
-func requireTunnelAssignmentAPI(ctx context.Context, conn *client.Client, diagnostics *diag.Diagnostics, tolerateUnreadable bool) {
+//
+// It reports whether the version was read, so Delete can stop trusting a
+// not-found answer when it was not.
+func requireTunnelAssignmentAPI(ctx context.Context, conn *client.Client, diagnostics *diag.Diagnostics, tolerateUnreadable bool) (versionRead bool) {
 	version, err := conn.ServerVersion(ctx)
 	if err != nil {
 		if tolerateUnreadable {
-			return
+			return false
 		}
 		diagnostics.AddError("Error Reading Obot Version",
 			"obot_mcp_tunnel_assignment requires Obot "+tunnelAssignmentMinVersion+" or later, and the provider could not read the server version. "+err.Error())
-		return
+		return false
 	}
 	if !tunnelAssignmentSupported(version) {
 		diagnostics.AddError("Obot Version Not Supported",
 			fmt.Sprintf("obot_mcp_tunnel_assignment requires Obot %s or later; this server is %s.", tunnelAssignmentMinVersion, conn.Redact(version)))
 	}
+	return true
 }

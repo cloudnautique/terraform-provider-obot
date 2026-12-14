@@ -303,11 +303,12 @@ func (r *mcpTunnelAssignmentResource) write(ctx context.Context, plan tunnelAssi
 func (r *mcpTunnelAssignmentResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state tunnelAssignmentModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	versionRead := false
 	if !resp.Diagnostics.HasError() {
-		requireTunnelAssignmentAPI(ctx, r.client, &resp.Diagnostics, true)
+		versionRead = requireTunnelAssignmentAPI(ctx, r.client, &resp.Diagnostics, true)
 	}
 	if !resp.Diagnostics.HasError() {
-		if err := r.client.DeleteTunnelAssignment(ctx, state.key()); err != nil {
+		if err := r.client.DeleteTunnelAssignment(ctx, state.key(), versionRead); err != nil {
 			resp.Diagnostics.AddError("Error Clearing MCP Tunnel Assignment", err.Error())
 		}
 	}

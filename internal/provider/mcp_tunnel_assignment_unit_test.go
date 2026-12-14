@@ -497,3 +497,44 @@ func TestTunnelAssignmentDeleteMissingRouteIsNotSuccess(t *testing.T) {
 		t.Fatal("delete reported success though the server never served the assignment route")
 	}
 }
+
+func TestTunnelAssignmentDeleteNotFoundNeedsKnownVersion(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		versionOK   bool
+		wantFailure bool
+	}{
+		{name: "proxy 404 and unreadable version", versionOK: false, wantFailure: true},
+		{name: "handler 404 on a supported server", versionOK: true, wantFailure: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := testManagementClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/version" {
+					if !tt.versionOK {
+						w.WriteHeader(http.StatusBadGateway)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]string{"obot": "v0.30.0"})
+					return
+				}
+				w.Header().Set("Content-Type", "text/html")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("<html><body>Not found at the proxy</body></html>"))
+			})
+			r := &mcpTunnelAssignmentResource{client: conn}
+			model := tunnelAssignmentModel{
+				CatalogID:   types.StringValue("default"),
+				SourceURL:   types.StringValue("https://github.example/catalog"),
+				EntryKey:    types.StringValue("inventory"),
+				ExpectedURL: types.StringValue("https://inventory.example/mcp"),
+				TunnelID:    types.StringValue("mt1office"),
+			}
+			state := testManagementState(t, r, &model)
+			resp := resource.DeleteResponse{State: state}
+			r.Delete(t.Context(), resource.DeleteRequest{State: state}, &resp)
+			if resp.Diagnostics.HasError() != tt.wantFailure {
+				t.Fatalf("delete diagnostics = %v, want failure %v", resp.Diagnostics, tt.wantFailure)
+			}
+		})
+	}
+}

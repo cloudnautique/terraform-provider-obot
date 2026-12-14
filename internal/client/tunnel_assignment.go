@@ -238,17 +238,25 @@ func (c *Client) PutTunnelAssignment(ctx context.Context, key TunnelAssignmentKe
 	return c.sanitizeTunnelAssignment(&result, key.SourceURL), nil
 }
 
-func (c *Client) DeleteTunnelAssignment(ctx context.Context, key TunnelAssignmentKey) error {
+// DeleteTunnelAssignment clears an assignment. A not-found answer means the
+// assignment is already gone only when the caller knows the server serves the
+// assignment API (notFoundMeansCleared). A router or proxy can answer 404 for a
+// path it never forwarded, and that body cannot be told from the handler's, so
+// without that knowledge every not-found is an error and nothing is reported
+// as cleared.
+func (c *Client) DeleteTunnelAssignment(ctx context.Context, key TunnelAssignmentKey, notFoundMeansCleared bool) error {
 	err := c.requestTunnelAssignment(ctx, key, http.MethodDelete, "", nil)
-	if IsNotFound(err) {
-		// Go's router answers a path it does not serve with a bare "404 page not
-		// found". That is a server without the assignment API, so nothing was
-		// cleared; only the handler's own not-found means no assignment exists.
-		var failure *HTTPError
-		if errors.As(err, &failure) && strings.Contains(failure.Message, "404 page not found") {
-			return fmt.Errorf("the Obot server does not serve the tunnel assignment API, so the assignment was not cleared: %w", err)
-		}
-		return nil
+	if !IsNotFound(err) {
+		return err
 	}
-	return err
+	if !notFoundMeansCleared {
+		return fmt.Errorf("Obot answered not found and its version could not be read, so the assignment may not have been cleared: %w", err)
+	}
+	// Go's router answers a path it does not serve with a bare "404 page not
+	// found": a server without the assignment API, so nothing was cleared.
+	var failure *HTTPError
+	if errors.As(err, &failure) && strings.Contains(failure.Message, "404 page not found") {
+		return fmt.Errorf("the Obot server does not serve the tunnel assignment API, so the assignment was not cleared: %w", err)
+	}
+	return nil
 }
