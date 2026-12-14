@@ -250,7 +250,7 @@ func (c *Client) DeleteTunnelAssignment(ctx context.Context, key TunnelAssignmen
 		return err
 	}
 	if !notFoundMeansCleared {
-		return fmt.Errorf("Obot answered not found and its version could not be read, so the assignment may not have been cleared: %w", err)
+		return fmt.Errorf("the Obot server answered not found and its version could not be read, so the assignment may not have been cleared: %w", err)
 	}
 	// Go's router answers a path it does not serve with a bare "404 page not
 	// found": a server without the assignment API, so nothing was cleared.
