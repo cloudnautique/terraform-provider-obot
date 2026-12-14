@@ -3,6 +3,7 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestTunnelAssignmentFormattingRedactsURLs(t *testing.T) {
@@ -198,5 +201,34 @@ func TestTunnelAssignmentKeyValidation(t *testing.T) {
 		if !ValidCatalogEntryKey(key) {
 			t.Errorf("rejected valid entry key %q", key)
 		}
+	}
+}
+
+func TestTunnelAssignmentDeleteKeepsDeadlineAndSanitizedConflict(t *testing.T) {
+	const source = "https://github.example/catalog?private_token=fixture-secret"
+	var deletes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deletes.Add(1) == 1 {
+			http.Error(w, "the object has been modified; source "+source, http.StatusConflict)
+			return
+		}
+		<-r.Context().Done() // the retry stalls until the budget ends
+	}))
+	defer server.Close()
+	conn, err := New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.conflictBackoff = []time.Duration{time.Millisecond}
+	conn.conflictBudget = 100 * time.Millisecond
+	err = conn.DeleteTunnelAssignment(t.Context(), TunnelAssignmentKey{
+		CatalogID: "default", SourceURL: source, EntryKey: "inventory",
+	})
+	var failure *HTTPError
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &failure) || failure.StatusCode != http.StatusConflict {
+		t.Fatalf("error = %v, want the deadline and the sanitized 409", err)
+	}
+	if strings.Contains(err.Error(), "fixture-secret") {
+		t.Fatalf("diagnostic exposed a credential: %v", err)
 	}
 }

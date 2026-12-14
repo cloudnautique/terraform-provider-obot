@@ -153,6 +153,13 @@ func (c *Client) requestTunnelAssignment(ctx context.Context, key TunnelAssignme
 			} else {
 				safe.Message = c.assignmentDiagnostic(safe.Message, key.SourceURL)
 			}
+			// A conflicting delete's retries may have stopped on a deadline or
+			// cancellation; say so beside the sanitized last response.
+			for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+				if errors.Is(err, cause) {
+					return fmt.Errorf("%w (last response: %w)", cause, &safe)
+				}
+			}
 			return &safe
 		}
 		if ctx.Err() != nil {
