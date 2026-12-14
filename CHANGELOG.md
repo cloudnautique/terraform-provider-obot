@@ -5,6 +5,12 @@ NOTES:
 - Tested against Obot v0.27, v0.28, v0.29, and `main`. Obot v0.29 is now
   supported, and v0.26 is no longer supported or tested.
 
+BUG FIXES:
+
+- Deleting any Obot object, such as an `obot_git_credential`, now retries for a
+  few seconds when Obot answers HTTP 409 "object has been modified" because it
+  was still updating the object, instead of failing `terraform destroy`.
+
 ## 0.1.0 (November 17, 2026)
 
 Initial release.

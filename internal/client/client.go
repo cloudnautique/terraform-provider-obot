@@ -40,7 +40,14 @@ type Client struct {
 	catalogLock chan struct{}
 	// catalogEditTimeout bounds one source edit, from when it holds catalogLock.
 	catalogEditTimeout time.Duration
+	// conflictBackoff is the wait before each retry of a DELETE that lost an
+	// optimistic-concurrency race; its length bounds the retries.
+	conflictBackoff []time.Duration
 }
+
+// deleteConflictBackoff gives a conflicting DELETE about four seconds to win
+// against whatever controller is updating the object.
+var deleteConflictBackoff = []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, time.Second, time.Second}
 
 // Obot role bits, as defined by the Obot API.
 const (
@@ -110,6 +117,7 @@ func New(baseURL, token, userAgent string) (*Client, error) {
 		userAgent:          userAgent,
 		catalogLock:        make(chan struct{}, 1),
 		catalogEditTimeout: CatalogEditTimeout,
+		conflictBackoff:    deleteConflictBackoff,
 		http: &http.Client{
 			Timeout: 30 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -129,7 +137,36 @@ func (c Client) GoString() string {
 	return c.String()
 }
 
+// isModifiedConflict reports Kubernetes' optimistic-concurrency refusal: the
+// object changed between the server reading it and writing the deletion.
+func isModifiedConflict(err error) bool {
+	var failure *HTTPError
+	return errors.As(err, &failure) && failure.StatusCode == http.StatusConflict &&
+		strings.Contains(strings.ToLower(failure.Message), "been modified")
+}
+
+// request sends one API call. A DELETE that conflicts because a controller was
+// updating the object is repeated after a short backoff, since repeating a
+// delete is safe; every other failure is returned at once.
 func (c *Client) request(ctx context.Context, method, path, body string, result any) error {
+	err := c.requestOnce(ctx, method, path, body, result)
+	for _, wait := range c.conflictBackoff {
+		if method != http.MethodDelete || !isModifiedConflict(err) {
+			break
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("giving up on a conflicting delete: %w (last response: %w)", ctx.Err(), err)
+		case <-timer.C:
+		}
+		err = c.requestOnce(ctx, method, path, body, result)
+	}
+	return err
+}
+
+func (c *Client) requestOnce(ctx context.Context, method, path, body string, result any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, strings.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("building Obot request: %w", err)
