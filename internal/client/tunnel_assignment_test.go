@@ -223,7 +223,7 @@ func TestTunnelAssignmentDeleteKeepsDeadlineAndSanitizedConflict(t *testing.T) {
 	conn.conflictBudget = 100 * time.Millisecond
 	err = conn.DeleteTunnelAssignment(t.Context(), TunnelAssignmentKey{
 		CatalogID: "default", SourceURL: source, EntryKey: "inventory",
-	})
+	}, true)
 	var failure *HTTPError
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &failure) || failure.StatusCode != http.StatusConflict {
 		t.Fatalf("error = %v, want the deadline and the sanitized 409", err)
