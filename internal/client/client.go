@@ -40,7 +40,22 @@ type Client struct {
 	catalogLock chan struct{}
 	// catalogEditTimeout bounds one source edit, from when it holds catalogLock.
 	catalogEditTimeout time.Duration
+	// conflictBackoff is the wait before each retry of a DELETE that lost an
+	// optimistic-concurrency race; its length bounds the retries.
+	conflictBackoff []time.Duration
+	// conflictBudget bounds all retries of one conflicting DELETE, waits and
+	// attempts included.
+	conflictBudget time.Duration
 }
+
+// deleteConflictBudget bounds every retry of a conflicting DELETE, waits and
+// attempts together. It exceeds the waits' sum (about 3.75s) so the last retry
+// has time to answer.
+const deleteConflictBudget = 5 * time.Second
+
+// deleteConflictBackoff gives a conflicting DELETE about four seconds to win
+// against whatever controller is updating the object.
+var deleteConflictBackoff = []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, time.Second, time.Second}
 
 // Obot role bits, as defined by the Obot API.
 const (
@@ -110,6 +125,8 @@ func New(baseURL, token, userAgent string) (*Client, error) {
 		userAgent:          userAgent,
 		catalogLock:        make(chan struct{}, 1),
 		catalogEditTimeout: CatalogEditTimeout,
+		conflictBackoff:    deleteConflictBackoff,
+		conflictBudget:     deleteConflictBudget,
 		http: &http.Client{
 			Timeout: 30 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -129,7 +146,52 @@ func (c Client) GoString() string {
 	return c.String()
 }
 
+// isModifiedConflict reports Kubernetes' optimistic-concurrency refusal: the
+// object changed between the server reading it and writing the deletion.
+func isModifiedConflict(err error) bool {
+	var failure *HTTPError
+	return errors.As(err, &failure) && failure.StatusCode == http.StatusConflict &&
+		strings.Contains(strings.ToLower(failure.Message), "been modified")
+}
+
+// request sends one API call. A DELETE that conflicts because a controller was
+// updating the object is repeated after a short backoff, since repeating a
+// delete is safe; every other failure is returned at once. The retries, waits
+// and attempts together share one deadline, so a stalled retry cannot stretch
+// the call beyond it; the last conflict is then returned.
 func (c *Client) request(ctx context.Context, method, path, body string, result any) error {
+	err := c.requestOnce(ctx, method, path, body, result)
+	if method != http.MethodDelete || !isModifiedConflict(err) {
+		return err
+	}
+	retryCtx, cancel := context.WithTimeout(ctx, c.conflictBudget)
+	defer cancel()
+	for _, wait := range c.conflictBackoff {
+		timer := time.NewTimer(wait)
+		select {
+		case <-retryCtx.Done():
+			timer.Stop()
+			return fmt.Errorf("giving up on a conflicting delete: %w (last response: %w)", retryCtx.Err(), err)
+		case <-timer.C:
+		}
+		next := c.requestOnce(retryCtx, method, path, body, result)
+		var answer *HTTPError
+		if retryCtx.Err() != nil && next != nil && (!errors.As(next, &answer) || (answer.StatusCode == http.StatusConflict && answer.messageIncomplete)) {
+			// The deadline cut the attempt short before Obot gave a whole
+			// answer, or in the middle of a conflict's message: keep the last
+			// whole conflict. Any other status, such as a 404 for a delete
+			// that landed, is kept however its message ended.
+			return fmt.Errorf("giving up on a conflicting delete: %w (last response: %w)", retryCtx.Err(), err)
+		}
+		err = next
+		if !isModifiedConflict(err) {
+			break
+		}
+	}
+	return err
+}
+
+func (c *Client) requestOnce(ctx context.Context, method, path, body string, result any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, strings.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("building Obot request: %w", err)
