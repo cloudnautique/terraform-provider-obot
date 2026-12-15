@@ -284,11 +284,17 @@ resource "obot_mcp_tunnel" "a" {
 				// with "Inconsistent dependency lock file". The previous step shows
 				// creating this assignment fails, so adopting the existing one is
 				// the only way this step can succeed.
-				Config:            imported,
+				Config: imported,
+				// Adopting must leave the saved assignment as it is, not update it.
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(tunnelAssignmentAddress, plancheck.ResourceActionNoop),
+				}},
 				ConfigStateChecks: testAccTunnelAssignmentState(true, url),
 			},
 			{
-				Config: imported,
+				// Without the import block, an assignment missing from state plans a
+				// create instead of passing as a fresh import.
+				Config: assignment,
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectEmptyPlan(),
 				}},
