@@ -538,3 +538,24 @@ func TestTunnelAssignmentDeleteNotFoundNeedsKnownVersion(t *testing.T) {
 		})
 	}
 }
+
+func TestTunnelAssignmentDeleteBareRouterNotFoundWithReadableVersion(t *testing.T) {
+	conn := testManagementClient(t, withObotVersion("v0.30.0", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	r := &mcpTunnelAssignmentResource{client: conn}
+	model := tunnelAssignmentModel{
+		CatalogID:   types.StringValue("default"),
+		SourceURL:   types.StringValue("https://github.example/catalog"),
+		EntryKey:    types.StringValue("inventory"),
+		ExpectedURL: types.StringValue("https://inventory.example/mcp"),
+		TunnelID:    types.StringValue("mt1office"),
+	}
+	state := testManagementState(t, r, &model)
+	resp := resource.DeleteResponse{State: state}
+	r.Delete(t.Context(), resource.DeleteRequest{State: state}, &resp)
+	errs := resp.Diagnostics.Errors()
+	if len(errs) != 1 || !strings.Contains(errs[0].Detail(), "does not serve the tunnel assignment API") {
+		t.Fatalf("delete diagnostics = %v, want the missing-API error", resp.Diagnostics)
+	}
+}
