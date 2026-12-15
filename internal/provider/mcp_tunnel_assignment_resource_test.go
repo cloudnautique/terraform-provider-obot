@@ -256,6 +256,12 @@ resource "obot_mcp_tunnel" "a" {
 }
 `, url)
 
+	imported := assignment + fmt.Sprintf(`import {
+  to = %s
+  id = %q
+}
+`, tunnelAssignmentAddress, "default|tunnel-tool|"+source)
+
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
@@ -273,14 +279,16 @@ resource "obot_mcp_tunnel" "a" {
 				ExpectError: regexp.MustCompile(`MCP Tunnel Assignment Already Exists`),
 			},
 			{
-				Config:             assignment,
-				ResourceName:       tunnelAssignmentAddress,
-				ImportState:        true,
-				ImportStateId:      "default|tunnel-tool|" + source,
-				ImportStatePersist: true,
+				// An import block adopts the assignment during a normal apply. A
+				// persisted ImportState step skips init, and OpenTofu 1.13 fails it
+				// with "Inconsistent dependency lock file". The previous step shows
+				// creating this assignment fails, so adopting the existing one is
+				// the only way this step can succeed.
+				Config:            imported,
+				ConfigStateChecks: testAccTunnelAssignmentState(true, url),
 			},
 			{
-				Config: assignment,
+				Config: imported,
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectEmptyPlan(),
 				}},
