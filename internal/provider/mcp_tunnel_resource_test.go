@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -419,9 +420,27 @@ func TestAccMCPTunnel_dependencies(t *testing.T) {
 				}
 				return nil
 			})},
-			{Config: testAccTunnelConfig("terraform dependency", "", `[]`, 0), ExpectError: regexp.MustCompile(`(?s)Error Updating MCP Tunnel.*HTTP 400`)},
-			{Config: `provider "obot" {}`, ExpectError: regexp.MustCompile(`(?s)Error Deleting MCP Tunnel.*HTTP 400`)},
-			{PreConfig: cleanupEntry, Config: config},
+			{Config: testAccTunnelConfig("terraform dependency", "", `[]`, 0), ExpectError: regexp.MustCompile(`(?s)Error Updating MCP Tunnel.*HTTP\s+400`)},
+			{
+				// The refused update changed nothing in Obot.
+				PreConfig: func() {
+					tunnel, err := testAccTunnelClient(t).GetTunnel(t.Context(), tunnelID)
+					if err != nil || !slices.Equal(tunnel.Manifest.AllowedURLs, []string{"https://internal.example/mcp"}) {
+						t.Fatalf("the refused update changed the tunnel (err = %v)", err)
+					}
+				},
+				Config: `provider "obot" {}`, ExpectError: regexp.MustCompile(`(?s)Error Deleting MCP Tunnel.*HTTP\s+400`),
+			},
+			{
+				PreConfig: func() {
+					// The refused delete left the tunnel in place.
+					if _, err := testAccTunnelClient(t).GetTunnel(t.Context(), tunnelID); err != nil {
+						t.Fatalf("the refused delete removed the tunnel: %v", err)
+					}
+					cleanupEntry()
+				},
+				Config: config,
+			},
 		},
 	})
 }

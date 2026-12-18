@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/hashicorp/go-version"
@@ -163,7 +164,16 @@ resource "obot_mcp_catalog_source" "primary" {
 		},
 		Steps: []resource.TestStep{
 			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`Error Updating MCP Catalog\s+Source`)},
-			{Config: config(host, "wrong-token", 1), ExpectError: regexp.MustCompile(`MCP Catalog Source Failed to\s+Sync`)},
+			{
+				// The refused step must not have saved the source, which would be a
+				// different failure from a refusal.
+				PreConfig: func() {
+					catalog, err := conn.GetCatalog(t.Context(), "default")
+					if err != nil || slices.Contains(catalog.Sources, source) {
+						t.Fatalf("the refused step left the source saved (err = %v)", err)
+					}
+				},
+				Config: config(host, "wrong-token", 1), ExpectError: regexp.MustCompile(`MCP Catalog Source Failed to\s+Sync`)},
 			{
 				Config: config(host, token, 2),
 				ConfigStateChecks: []statecheck.StateCheck{
