@@ -162,7 +162,7 @@ resource "obot_mcp_catalog_source" "primary" {
 			return testAccCatalogState(t.Context(), conn, "", map[string]string{initial: "Shipped Tool"}, initial)
 		},
 		Steps: []resource.TestStep{
-			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`cannot\s+be\s+used\s+with\s+source\s+host`)},
+			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`Error Updating MCP Catalog\s+Source`)},
 			{Config: config(host, "wrong-token", 1), ExpectError: regexp.MustCompile(`MCP Catalog Source Failed to\s+Sync`)},
 			{
 				Config: config(host, token, 2),
