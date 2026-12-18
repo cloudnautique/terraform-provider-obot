@@ -163,10 +163,11 @@ resource "obot_mcp_catalog_source" "primary" {
 			return testAccCatalogState(t.Context(), conn, "", map[string]string{initial: "Shipped Tool"}, initial)
 		},
 		Steps: []resource.TestStep{
-			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`Error Updating MCP Catalog\s+Source`)},
+			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`(?s)Error Updating MCP Catalog\s+Source.*HTTP\s+4\d\d`)},
 			{
-				// The refused step must not have saved the source, which would be a
-				// different failure from a refusal.
+				// A 4xx on the write is Obot refusing it (a 5xx or a failed catalog read
+				// would pass the title alone without reaching the host check), and the
+				// source must not have been saved, as it would be if only its sync failed.
 				PreConfig: func() {
 					catalog, err := conn.GetCatalog(t.Context(), "default")
 					if err != nil || slices.Contains(catalog.Sources, source) {

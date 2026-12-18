@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
@@ -132,6 +133,34 @@ func TestTunnelImport(t *testing.T) {
 				t.Fatal("import did not preserve safe token semantics")
 			}
 		})
+	}
+}
+
+// The acceptance test for importing a missing tunnel can only see that some
+// error names the resource, so this pins the two steps it depends on: the ID is
+// accepted as well-formed, and a 404 on the read that follows removes the state.
+func TestTunnelImportOfMissingTunnelReadsThatID(t *testing.T) {
+	const id = "mt-does-not-exist"
+	var requested string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = r.URL.Path
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	conn, err := client.New(server.URL, "test-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &mcpTunnelResource{client: conn}
+	imported := resource.ImportStateResponse{State: tunnelTestState(t, tunnelResourceModel{})}
+	r.ImportState(t.Context(), resource.ImportStateRequest{ID: id}, &imported)
+	if imported.Diagnostics.HasError() {
+		t.Fatalf("a well-formed ID was refused: %v", imported.Diagnostics)
+	}
+	read := resource.ReadResponse{State: imported.State}
+	r.Read(t.Context(), resource.ReadRequest{State: imported.State}, &read)
+	if read.Diagnostics.HasError() || !read.State.Raw.IsNull() || !strings.HasSuffix(requested, "/"+id) {
+		t.Fatalf("read of %q: path %q, state null %t, diagnostics %v", id, requested, read.State.Raw.IsNull(), read.Diagnostics)
 	}
 }
 
