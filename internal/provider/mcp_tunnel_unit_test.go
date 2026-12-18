@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
@@ -141,9 +142,17 @@ func TestTunnelImport(t *testing.T) {
 // accepted as well-formed, and a 404 on the read that follows removes the state.
 func TestTunnelImportOfMissingTunnelReadsThatID(t *testing.T) {
 	const id = "mt-does-not-exist"
-	var requested string
+	var (
+		mu        sync.Mutex
+		requested string
+	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requested = r.URL.Path
+		// Discobox may probe a newly listening port at /; only API requests count.
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			mu.Lock()
+			requested = r.URL.Path
+			mu.Unlock()
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
@@ -159,8 +168,11 @@ func TestTunnelImportOfMissingTunnelReadsThatID(t *testing.T) {
 	}
 	read := resource.ReadResponse{State: imported.State}
 	r.Read(t.Context(), resource.ReadRequest{State: imported.State}, &read)
-	if read.Diagnostics.HasError() || !read.State.Raw.IsNull() || !strings.HasSuffix(requested, "/"+id) {
-		t.Fatalf("read of %q: path %q, state null %t, diagnostics %v", id, requested, read.State.Raw.IsNull(), read.Diagnostics)
+	mu.Lock()
+	path := requested
+	mu.Unlock()
+	if read.Diagnostics.HasError() || !read.State.Raw.IsNull() || !strings.HasSuffix(path, "/"+id) {
+		t.Fatalf("read of %q: path %q, state null %t, diagnostics %v", id, path, read.State.Raw.IsNull(), read.Diagnostics)
 	}
 }
 
