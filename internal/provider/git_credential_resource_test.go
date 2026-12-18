@@ -163,10 +163,10 @@ resource "obot_mcp_catalog_source" "primary" {
 			return testAccCatalogState(t.Context(), conn, "", map[string]string{initial: "Shipped Tool"}, initial)
 		},
 		Steps: []resource.TestStep{
-			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`(?s)Error Updating MCP Catalog\s+Source.*HTTP\s+4\d\d`)},
+			{Config: config("github.com", token, 1), ExpectError: regexp.MustCompile(`(?s)Error\s+Updating\s+MCP\s+Catalog\s+Source.*PUT\s+/mcp-catalogs/default\s+returned\s+HTTP\s+4\d\d\b`)},
 			{
-				// A 4xx on the write is Obot refusing it (a 5xx or a failed catalog read
-				// would pass the title alone without reaching the host check), and the
+				// The diagnostic must name the catalog write (PUT) with a 4xx: the title is
+				// shared with failed catalog reads and sync failures, which never reach the host check. The
 				// source must not have been saved, as it would be if only its sync failed.
 				PreConfig: func() {
 					catalog, err := conn.GetCatalog(t.Context(), "default")
