@@ -5,6 +5,13 @@ NOTES:
 - Tested against Obot v0.27, v0.28, v0.29, and `main`. Obot v0.29 is now
   supported, and v0.26 is no longer supported or tested.
 
+FEATURES:
+
+- **New resource:** `obot_mcp_tunnel_assignment` assigns an existing tunnel to
+  an eligible Git-synced MCP catalog entry and approves its exact destination.
+  It requires Obot v0.30.0 or later and fails with a clear error on an older
+  server; every other resource still supports Obot v0.27 and later.
+
 BUG FIXES:
 
 - Deleting any Obot object, such as an `obot_git_credential`, now retries for a
